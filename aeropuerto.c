@@ -114,6 +114,29 @@
         printf("[HILO DE FACTURACIÓN] Aviso al pasajero: maleta %d cargada en el vuelo %s\n", shmp->maleta_embarcada, shmp->vuelo);
     }
 
+    /* ===== LUCÍA BARAÑANO ===== */
+    //Ctrl+C en Facturacion: cierro lo que usa este proceso y salgo
+    void fin_facturacion(int senal) {
+        printf("[Proceso Facturación] Recibido Ctrl+C, cierro la cola y la memoria...\n");
+        mq_close(cola);
+        munmap(shmp, sizeof(struct shmbuf));
+        close(fd);
+        exit(0);
+    }
+
+    //Ctrl+C en Clasificacion: destruyo los semaforos, cierro la cola y la memoria y salgo
+    void fin_clasificacion(int senal) {
+        printf("[Proceso Clasificación] Recibido Ctrl+C, destruyo semáforos y cierro la cola y la memoria...\n");
+        sem_destroy(&sem_escaneo);
+        sem_destroy(&sem_clasificacion);
+        sem_destroy(&sem_carga);
+        mq_close(cola);
+        munmap(shmp, sizeof(struct shmbuf));
+        close(fd);
+        exit(0);
+    }
+    /* ========================== */
+
     int main(int argc, char* argv[]) {
 
         attr.mq_maxmsg = MAX_MALETAS;
@@ -136,6 +159,12 @@
         if (shmp == MAP_FAILED)
             err(EXIT_FAILURE, "mmap");
 
+        /* ===== LUCÍA BARAÑANO ===== */
+        //valores iniciales de la memoria compartida: todavia no hay ninguna maleta embarcada
+        shmp->maleta_embarcada = -1;
+        strcpy(shmp->vuelo, "");
+        /* ========================== */
+
 
 
         pid_facturacion = fork();
@@ -146,10 +175,25 @@
                 /* Proceso padre */
                 shmp->pid_facturacion = pid_facturacion;
 
+                /* ===== LUCÍA BARAÑANO ===== */
+                //el padre ignora Ctrl+C para poder esperar a los hijos y limpiar al final
+                signal(SIGINT, SIG_IGN);
+                /* ========================== */
+
                 
                 printf("[Proceso Padre] Esperando a que terminen mis hijos...\n");
                 wait(NULL);
                 wait(NULL);
+
+                /* ===== LUCÍA BARAÑANO ===== */
+                //los hijos ya han terminado asiq borro la cola y la memoria compartida (solo lo hace el padre)
+                printf("[Proceso Padre] Borrando la cola de mensajes y la memoria compartida...\n");
+                mq_close(cola);
+                mq_unlink(COLA);
+                munmap(shmp, sizeof(struct shmbuf));
+                close(fd);
+                shm_unlink(SHM_MEMORIA);
+                /* ========================== */
 
                 printf("[Proceso Padre] Ejecución finalizada.\n");
             } else {
@@ -162,6 +206,11 @@
                 sem_init(&sem_escaneo, 0, 1);  /* escaneo puede empezar ya */
                 sem_init(&sem_clasificacion, 0, 0); /* los demás esperan */
                 sem_init(&sem_carga, 0, 0);
+
+                /* ===== LUCÍA BARAÑANO ===== */
+                //con Ctrl+C se destruyen los semaforos y se cierra todo
+                signal(SIGINT, fin_clasificacion);
+                /* ========================== */
 
                 // Preparo los hilos:
                 char mensaje[TAM_MENSAJE];  /* aquí cae cada maleta */
@@ -196,6 +245,10 @@
             char mensaje[TAM_MENSAJE];
 
             signal(SENAL_MALETA, avisar_pasajero); //cuando "Carga" avise de que la maleta esta embarcada, avisamos al pasajero
+
+            /* ===== LUCÍA BARAÑANO ===== */
+            signal(SIGINT, fin_facturacion); //con Ctrl+C se cierra la cola y la memoria
+            /* ========================== */
 
             char *vuelos[] = {"VUELO1", "VUELO2", "VUELO3"}; //simulamos distintos vuelos
 
