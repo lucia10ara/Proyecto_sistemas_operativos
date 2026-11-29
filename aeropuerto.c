@@ -11,6 +11,7 @@
     #include <sys/shm.h>
     #include <sys/mman.h>
     #include <err.h>
+	#include <errno.h>
 
     #include <fcntl.h>
 
@@ -258,12 +259,16 @@
                 printf("[Proceso Facturación] Facturada maleta nº %d. Enviando a clasificación...\n", num_maleta);
                 
                 sprintf(mensaje, "Maleta %d -- %s", num_maleta, vuelos[num_maleta % 3]); //defino lo que va dentro del mensaje --> Maleta (n)
-	            
-                int resultado = mq_send(cola, mensaje, strlen(mensaje) + 1, 0);
-                if (resultado == -1) {
-	 	            perror("[Facturación] Error al enviar el mensaje");
-	                exit(1);
-    		    }
+
+				//he añadido el apartado del do para q no de el error de mqsend
+                int resultado;
+				do {
+				    resultado = mq_send(cola, mensaje, strlen(mensaje) + 1, 0);
+				} while (resultado == -1 && errno == EINTR);
+				if (resultado == -1) {
+				    perror("[Facturación] Error al enviar el mensaje");
+				    exit(1);
+				}
 
                 num_maleta++;
 
