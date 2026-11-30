@@ -14,32 +14,33 @@
 #include <errno.h>
 
 #include <fcntl.h>
+#include <sys/stat.h>
 
 /* ============== LUCÍA DIEZ ============= */
-#define COLA "/mensajes"
-#define SHM_MEMORIA "/memoria"
-#define MAX_MALETAS 10
-#define TAM_MENSAJE 128
+#define COLA "/mensajes" //cola de mensajes posix
+#define SHM_MEMORIA "/memoria" //objeto de memoria compartida
+#define MAX_MALETAS 10 //huecos de la cola (si se llena --> facturacion espera)
+#define TAM_MENSAJE 128 //tamaño maximo de cada mensaje en bytes
 
 //Señal que carga envia a facturacion cuando una maleta esta embarcada
 //(usamos SIGUSR1 porque es una señal libre sin funcion fija)
 #define SENAL_MALETA SIGUSR1 
 
 /*Estructura compartida en los objetos compartidos de memoria*/
-
+//asi carga le deja una nota a facturacion
 struct shmbuf {
 	pid_t pid_facturacion; //id del proceso facturacion
 	int maleta_embarcada; // num de la ultima maleta embarcada
-	char vuelo[16]; // texto del vuelo
+	char vuelo[16]; //vuelo de esa maleta
 };
 
 /*VARIABLES GLOBALES*/
-pid_t pid_facturacion, pid_clasificacion;   
+pid_t pid_facturacion, pid_clasificacion; //pid de los 2 hijos (los guarda el padre)
 
-mqd_t cola;   // por donde pasan las maletas -> 10 huecos
-struct mq_attr attr;
-struct shmbuf *shmp;  // memoria compartida -> se apunta qué maleta se ha embarcado
-int fd;
+mqd_t cola;   // por donde pasan las maletas --> 10 huecos
+struct mq_attr attr; //atributos de la cola --> tamaño y max de mensajes
+struct shmbuf *shmp;  //memoria compartida --> se apunta qué maleta se ha embarcado
+int fd; //descriptor de la memoria compartida
 
 /* ===== ANE ===== */
 /* 3 semáforos = 3 "tickets de turno", uno por hilo. --> se ejecutan a la vez pero van en fila.
@@ -96,7 +97,7 @@ void* carga(void* arg) {
 	// Saco los datos de la maleta y vuelo -> ej: "Maleta 2 -- VUELO1"
 	int num;
 	char vuelo[16]; 
-	if (sscanf((char *)arg, "Maleta %d -- %15s", &num, vuelo) == 2) { // devuelve cuantas cosas ha leido, queremos 2
+	if (sscanf((char *)arg, "M%d -- %15s", &num, vuelo) == 2) { // devuelve cuantas cosas ha leido, queremos 2
 		// lo apunto en la MEMORIA COMPARTIDA:
 		shmp->maleta_embarcada = num;  // "maleta"
 		strcpy(shmp->vuelo, vuelo);  // "vuelo"
@@ -112,7 +113,7 @@ void* carga(void* arg) {
 
 //Creamos una funcion para poder pasarle la direccion de codigo a la que saltar
 void avisar_pasajero(int senal) {
-	printf("[HILO DE FACTURACIÓN] Aviso al pasajero: maleta %d cargada en el vuelo %s\n", shmp->maleta_embarcada, shmp->vuelo);
+	printf("[Proceso Facturación] Aviso al pasajero: maleta %d cargada en el vuelo %s\n", shmp->maleta_embarcada, shmp->vuelo);
 }
 
 /* ===== LUCÍA BARAÑANO ===== */
@@ -140,9 +141,18 @@ void fin_clasificacion(int senal) {
 
 int main(int argc, char* argv[]) {
 
+	//Atributos de la ola: 10 mensajes de 138 bytes como max
+	attr.mq_flags = 0;
 	attr.mq_maxmsg = MAX_MALETAS;
 	attr.mq_msgsize = TAM_MENSAJE;
-	cola = mq_open(COLA, O_RDWR | O_CREAT, 0644, &attr);
+	attr.mq_curmsgs = 0;
+
+	//La abre el padre antes del fork, asi que los 2 hijos heredan el descriptor
+    cola = mq_open(COLA, O_RDWR | O_CREAT, 0644, &attr);
+    if (cola == (mqd_t)-1) { //si falla no podemos seguir (exit)
+        perror("[Proceso Padre] Error al abrir la cola");
+        exit(1);
+    }
 
 	/*MEMORIA COMPARTIDA*/
 	fd = shm_open(SHM_MEMORIA, O_CREAT | O_RDWR, 0600);
@@ -204,9 +214,23 @@ int main(int argc, char* argv[]) {
 			/* ==== ANE ====*/
 			// Preparo los semáforos UNA vez, antes del bucle.
 			// sem_init(&sem, 0, valor): el 0 = solo lo usan los hilos de este proceso (1 -> compartir entre procesos)
-			sem_init(&sem_escaneo, 0, 1);  /* escaneo puede empezar ya */
-			sem_init(&sem_clasificacion, 0, 0); /* los demás esperan */
-			sem_init(&sem_carga, 0, 0);
+			int res = sem_init(&sem_escaneo, 0, 1);  /* escaneo puede empezar ya */
+			if (res == -1) { //comprobamos si el resultado de la inicialización del semaforo ha dado error o no (-1)
+				perror("[Proceso Clasificación] Error de inicialización del semáforo de escaneo");
+				exit(1);
+			}
+
+			res = sem_init(&sem_clasificacion, 0, 0); /* los demás esperan */
+			if (res == -1) {
+				perror("[Proceso Clasificación] Error de inicialización del semáforo de clasificación");
+				exit(1);
+			}
+
+			res = sem_init(&sem_carga, 0, 0);
+			if (res == -1) {
+				perror("[Proceso Clasificación] Error de inicialización del semáforo de carga");
+				exit(1);
+			}
 
 			/* ===== LUCÍA BARAÑANO ===== */
 			//con Ctrl+C se destruyen los semaforos y se cierra todo
@@ -241,9 +265,9 @@ int main(int argc, char* argv[]) {
 	} else {
 		/* Proceso Facturación */
 		printf("[Proceso Facturación] Comienzo mi ejecución...\n");
-		int num_maleta = 0;
+		int num_maleta = 0; //contador de maletas
 
-		char mensaje[TAM_MENSAJE];
+		char mensaje[TAM_MENSAJE]; //escribir el texto que va por la cola
 
 		signal(SENAL_MALETA, avisar_pasajero); //cuando "Carga" avise de que la maleta esta embarcada, avisamos al pasajero
 
@@ -255,24 +279,26 @@ int main(int argc, char* argv[]) {
 
 		while (1) {
 
-			sleep(tiempo_aleatorio(3, 7));
+			sleep(tiempo_aleatorio(3, 7)); //simula el tiempo que tarda un pasajero en facturar
 			printf("[Proceso Facturación] Facturada maleta nº %d. Enviando a clasificación...\n", num_maleta);
 			
-			sprintf(mensaje, "M%d -- %s", num_maleta, vuelos[num_maleta % 3]); //defino lo que va dentro del mensaje --> Maleta (n)
+			sprintf(mensaje, "M%d -- %s", num_maleta, vuelos[num_maleta % 3]); //defino lo que va dentro del mensaje --> M(n) -- VUELOx
 
-			//he añadido el apartado del do para q no de el error de mqsend
+			//mq_send se bloquea si la cola está llena (10 huecos): el pasajero espera a que haya hueco
+			//el do-while es porque la señal SIGUSR1 de Carga puede interrumpir mq_send --> reintento
 			int resultado;
+
 			do {
-				resultado = mq_send(cola, mensaje, strlen(mensaje) + 1, 0);
+				resultado = mq_send(cola, mensaje, strlen(mensaje) + 1, 0); // strlen+1 para incluir el '\0'
 			} while (resultado == -1 && errno == EINTR);
-			if (resultado == -1) {
+
+			if (resultado == -1) { // cualquier otro error: aviso y termino
 				perror("[Facturación] Error al enviar el mensaje");
 				exit(1);
 			}
 
-			num_maleta++;
-
-		}
+			printf("[Proceso Facturación] Maleta nº %d ya está en la cola.\n", num_maleta); // si sale tarde
+			}
 	}
 
 	exit(0);
