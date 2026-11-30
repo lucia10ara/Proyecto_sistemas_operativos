@@ -258,7 +258,7 @@ int main(int argc, char* argv[]) {
 			sleep(tiempo_aleatorio(3, 7));
 			printf("[Proceso Facturación] Facturada maleta nº %d. Enviando a clasificación...\n", num_maleta);
 			
-			sprintf(mensaje, "Maleta %d -- %s", num_maleta, vuelos[num_maleta % 3]); //defino lo que va dentro del mensaje --> Maleta (n)
+			sprintf(mensaje, "M%d -- %s", num_maleta, vuelos[num_maleta % 3]); //defino lo que va dentro del mensaje --> Maleta (n)
 
 			//he añadido el apartado del do para q no de el error de mqsend
 			int resultado;
