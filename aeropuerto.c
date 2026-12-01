@@ -43,7 +43,7 @@ struct shmbuf *shmp;  //memoria compartida --> se apunta qué maleta se ha embar
 int fd; //descriptor de la memoria compartida
 
 
-//semaforos -> turnos para que los hilos vayan en orden: escaneo, clasificacion, carga
+//semaforos -> turnos para que los hilos vayan en orden -> escaneo, clasificacion, carga
 //sem_wait -> espero mi turno
 //sem_post -> le paso el turno al siguiente
 sem_t sem_escaneo; //turno de escaneo (empieza en 1 -> sem activo)
@@ -65,13 +65,13 @@ void* escaneo(void* arg) { //pasamos por parametro arg, que es el texto de la ma
 
 	sem_wait(&sem_escaneo);  //espero mi turno
 
-	//salgo del wait y hago el escaneo de la maleta
+	//después del wait, el hilo de escaneo ya tiene la maleta y puede escanearla
 	printf("[HILO DE ESCANEO] Escaneando maleta %s...\n", (char *)arg);
 	sleep(tiempo_aleatorio(1, 3)); // duerme el hilo entre 1 a 3 segundos simulando el escaneo de la maleta
 	printf("[HILO DE ESCANEO] Maleta %s escaneada. Enviando a clasificación...\n", (char *)arg);
 
 	sem_post(&sem_clasificacion); //aviso al hilo de clasificacion que ya puede empezar
-	return NULL;  //null porque los hilos tienen que devolver algo
+	return NULL;
 }
 
 //Este hilo espera a que el escaneo acabe, clasifica la maleta y avisa al hilo de carga
@@ -84,7 +84,7 @@ void* clasificacion(void* arg) {
 	sleep(tiempo_aleatorio(2, 4));
 	printf("[HILO DE CLASIFICACIÓN] Maleta %s clasificada. Enviando a carga...\n", (char *)arg);
 
-	sem_post(&sem_carga);               /* turno para carga */
+	sem_post(&sem_carga);              /* turno para carga */
 	return NULL;
 }
 
