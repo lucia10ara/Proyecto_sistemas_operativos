@@ -43,33 +43,38 @@ struct shmbuf *shmp;  //memoria compartida --> se apunta qué maleta se ha embar
 int fd; //descriptor de la memoria compartida
 
 
-/* 3 semáforos = 3 "tickets de turno", uno por hilo. --> se ejecutan a la vez pero van en fila.
-*   sem_wait -> espero a tener mi ticket
-*   sem_post -> le paso el ticket al siguiente */
-sem_t sem_escaneo;        /* turno de escaneo       (empieza en 1) */
-sem_t sem_clasificacion;  /* turno de clasificacion (empieza en 0 -> sem dormido) */
-sem_t sem_carga;          /* turno de carga         (empieza en 0) */
+//semaforos -> turnos para que los hilos vayan en orden: escaneo, clasificacion, carga
+//sem_wait -> espero mi turno
+//sem_post -> le paso el turno al siguiente
+sem_t sem_escaneo; //turno de escaneo (empieza en 1 -> sem activo)
+sem_t sem_clasificacion; //turno de clasificacion (empieza en 0 -> sem dormido)
+sem_t sem_carga; //turno de carga (empieza en 0)
 
 
 int tiempo_aleatorio(int min, int max) {
 	return rand() % (max - min + 1) + min;
 }
 
-/* 3 HILOS -> Después de la facturación (los semáforos les obliga a ir en orden)*/
-void* escaneo(void* arg) { /* arg -> texto de la maleta, EJEMPLO: "Maleta 2 -- VUELO1" */
+//3 HILOS --------------------------------------------
+// Despues de la facturación (los semáforos les obliga a ir en orden)
+
+//Hilo inicial: espera a que facturacion le pase la maleta, la escanea y avisa a clasificacion (siguiente hilo)
+void* escaneo(void* arg) { //pasamos por parametro arg, que es el texto de la maleta que viene de facturacion (ej M1 -- VUELO01)
+
 	printf("[HILO DE ESCANEO] Comienzo mi ejecución...\n");
 
-	sem_wait(&sem_escaneo);   /* espero mi turno (Primera etapa) */
+	sem_wait(&sem_escaneo);  //espero mi turno
 
+	//salgo del wait y hago el escaneo de la maleta
 	printf("[HILO DE ESCANEO] Escaneando maleta %s...\n", (char *)arg);
 	sleep(tiempo_aleatorio(1, 3)); // duerme el hilo entre 1 a 3 segundos simulando el escaneo de la maleta
 	printf("[HILO DE ESCANEO] Maleta %s escaneada. Enviando a clasificación...\n", (char *)arg);
 
-	sem_post(&sem_clasificacion);       /* turno para clasificación */
-	return NULL;                        /* los hilos tienen que devolver algo */
+	sem_post(&sem_clasificacion); //aviso al hilo de clasificacion que ya puede empezar
+	return NULL;  //null porque los hilos tienen que devolver algo
 }
 
-
+//Este hilo espera a que el escaneo acabe, clasifica la maleta y avisa al hilo de carga
 void* clasificacion(void* arg) {
 	printf("[HILO DE CLASIFICACIÓN] Comienzo mi ejecución...\n");
 
@@ -83,6 +88,7 @@ void* clasificacion(void* arg) {
 	return NULL;
 }
 
+//Este ultimo hilo espera a que la clasificación acabe, carga la maleta en el avion y avisa a facturación de que la maleta ha sido embarcada
 void* carga(void* arg) {
 	printf("[HILO DE CARGA] Comienzo mi ejecución...\n");
 
@@ -91,24 +97,26 @@ void* carga(void* arg) {
 	printf("[HILO DE CARGA] Cargando maleta %s en el avión...\n", (char *)arg);
 	sleep(tiempo_aleatorio(1, 3));
 
-	/* ---- AVISO A FACTURACIÓN ---- */
-	// Aviso a facturación de que la maleta ha sido embarcada!!:
-	// Saco los datos de la maleta y vuelo -> ej: "Maleta 2 -- VUELO1"
+	// Aviso a facturación de que la maleta ha sido embarcada
+	// saco los datos de la maleta y vuelo
 	int num;
 	char vuelo[16]; 
 	if (sscanf((char *)arg, "M%d -- %15s", &num, vuelo) == 2) { // devuelve cuantas cosas ha leido, queremos 2
 		// lo apunto en la MEMORIA COMPARTIDA:
-		shmp->maleta_embarcada = num;  // "maleta"
-		strcpy(shmp->vuelo, vuelo);  // "vuelo"
+		shmp->maleta_embarcada = num;  //maleta
+		strcpy(shmp->vuelo, vuelo);  //vuelo
 		printf("[HILO DE CARGA] Maleta %s embarcada. Notificando a facturación...\n", (char *)arg);
-		// Doy la SEÑAL (después de escribir), para avisar a pasajero de que la maleta ha sido embarcada.:
+
+		// Doy la SEÑAL (después de escribir) para avisar a pasajero de que la maleta ha sido embarcada
 		kill(shmp->pid_facturacion, SENAL_MALETA);
 	}
-	/* ---------------------------------------------------------------------- */
 
-	sem_post(&sem_escaneo); // devuelvo el turno a escaneo: semáforos otra vez 1,0,0
+	sem_post(&sem_escaneo); // devuelvo el turno a escaneo, semaforos otra vez 1,0,0
+
 	return NULL;
 }
+
+//---------------------------------------------------------------------------------
 
 //Creamos una funcion para poder pasarle la direccion de codigo a la que saltar
 void avisar_pasajero(int senal) {
@@ -127,12 +135,16 @@ void fin_facturacion(int senal) {
 //Ctrl+C en Clasificacion --> destruyo los semaforos, cierro la cola y la memoria y salgo
 void fin_clasificacion(int senal) {
 	printf("[Proceso Clasificación] Recibido Ctrl+C, destruyo semáforos y cierro la cola y la memoria...\n");
-	sem_destroy(&sem_escaneo); //destruimos los 3 semaforos
+	
+	//destruimos los 3 semaforos
+	sem_destroy(&sem_escaneo);
 	sem_destroy(&sem_clasificacion);
 	sem_destroy(&sem_carga);
-	mq_close(cola);
-	munmap(shmp, sizeof(struct shmbuf));
-	close(fd);
+
+	mq_close(cola); //cerramos acceso a la cola
+	munmap(shmp, sizeof(struct shmbuf)); //desconectamos memoria compartida
+	close(fd); //cerramos el descriptor de la memoria compartida
+
 	exit(0); //termina proceso entero (incluidos hilos)
 }
 
@@ -153,7 +165,7 @@ int main(int argc, char* argv[]) {
 
 	/*MEMORIA COMPARTIDA*/
 	fd = shm_open(SHM_MEMORIA, O_CREAT | O_RDWR, 0600); // crea o abre la memoria compartida con permisos de lectura y escritura
-	if (fd == -1)
+	if (fd == -1) //si el descriptor es -1, ha habido un error y no podemos seguir
 		err(EXIT_FAILURE, "shm_open");
 
 	if (ftruncate(fd, sizeof(struct shmbuf)) == -1)  // pone el tamaño de la memoria compartida al de la estructura shmbuf
@@ -204,15 +216,16 @@ int main(int argc, char* argv[]) {
 			/* Proceso Clasificación */
 			printf("[Proceso Clasificación] Comienzo mi ejecución...\n");
 		
-			// Preparo los semáforos UNA vez, antes del bucle.
-			// sem_init(&sem, 0, valor): el 0 = solo lo usan los hilos de este proceso (1 -> compartir entre procesos)
-			int res = sem_init(&sem_escaneo, 0, 1);  /* escaneo puede empezar ya */
+			// Inicializamos los semáforos una vez antes del bucle------------------
+			// sem_init(&sem, 0, valor) -> el 0 = solo lo usan los hilos de este proceso //// 1 -> compartir entre procesos
+
+			int res = sem_init(&sem_escaneo, 0, 1); //escaneo puede empezar ya
 			if (res == -1) { //comprobamos si el resultado de la inicialización del semaforo ha dado error o no (-1)
 				perror("[Proceso Clasificación] Error de inicialización del semáforo de escaneo");
 				exit(1);
 			}
 
-			res = sem_init(&sem_clasificacion, 0, 0); /* los demás esperan */
+			res = sem_init(&sem_clasificacion, 0, 0); // los demas esperan
 			if (res == -1) {
 				perror("[Proceso Clasificación] Error de inicialización del semáforo de clasificación");
 				exit(1);
@@ -223,30 +236,32 @@ int main(int argc, char* argv[]) {
 				perror("[Proceso Clasificación] Error de inicialización del semáforo de carga");
 				exit(1);
 			}
+			//-------------------------------------------------------
 
 			//con Ctrl+C se destruyen los semaforos y se cierra todo
 			//lo hacemos despues de los sem_init para q el manejador no destruya semaforos que todavia no existen
 			signal(SIGINT, fin_clasificacion);
 
 			// Preparo los hilos:
-			char mensaje[TAM_MENSAJE];  /* aquí cae cada maleta */
-			pthread_t hilo_escaneo, hilo_clasificacion, hilo_carga;
+			char mensaje[TAM_MENSAJE];  //escribimos el texto (de la maleta) que va por la cola
+			pthread_t hilo_escaneo, hilo_clasificacion, hilo_carga; //defino los hilos
 
 		while (1) { // solo se cierra con Ctrl+C
-			/* Espero una maleta. Si la cola está vacía, me quedo aquí dormida. */
+			//Espero una maleta desde facturacion, si la cola esta vacia, me quedo bloqueado (dormido)
+			
 			if (mq_receive(cola, mensaje, TAM_MENSAJE, NULL) == -1) {
 				perror("[Proceso Clasificación] Error en mq_receive");
 				exit(1);  //si falla la cola no podemos seguir
 			}
+
 			printf("\n[Proceso Clasificación] Recibida: %s\n", mensaje);
 
-			/* Lanzo los 3 hilos a la vez; los semáforos los ponen en fila. */
-			pthread_create(&hilo_escaneo,       NULL, escaneo,       mensaje);
+			//lanzo los 3 hilos a la vez pero los semáforos los ponen en fila
+			pthread_create(&hilo_escaneo, NULL, escaneo, mensaje);
 			pthread_create(&hilo_clasificacion, NULL, clasificacion, mensaje);
-			pthread_create(&hilo_carga,         NULL, carga,         mensaje);
+			pthread_create(&hilo_carga, NULL, carga, mensaje);
 
-			/* Espero a que acaben los 3 antes de coger otra maleta
-			 * (si no, "mensaje" cambiaría mientras lo leen). */
+			//espero a que acaben los 3 antes de coger otra maleta porque si no "mensaje" cambiaría mientras lo leen
 			pthread_join(hilo_escaneo, NULL);
 			pthread_join(hilo_clasificacion, NULL);
 			pthread_join(hilo_carga, NULL);
