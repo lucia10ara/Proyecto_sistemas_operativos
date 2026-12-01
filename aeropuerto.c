@@ -16,7 +16,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 
-/* ============== LUCÍA DIEZ ============= */
+
 #define COLA "/mensajes" //cola de mensajes posix
 #define SHM_MEMORIA "/memoria" //objeto de memoria compartida
 #define MAX_MALETAS 10 //huecos de la cola (si se llena --> facturacion espera)
@@ -141,7 +141,7 @@ void fin_clasificacion(int senal) {
 
 int main(int argc, char* argv[]) {
 
-	//Atributos de la ola: 10 mensajes de 128 bytes como max
+	//Atributos de la cola: 10 mensajes de 128 bytes como max
 	attr.mq_flags = 0;
 	attr.mq_maxmsg = MAX_MALETAS;
 	attr.mq_msgsize = TAM_MENSAJE;
@@ -155,18 +155,16 @@ int main(int argc, char* argv[]) {
     }
 
 	/*MEMORIA COMPARTIDA*/
-	fd = shm_open(SHM_MEMORIA, O_CREAT | O_RDWR, 0600);
+	fd = shm_open(SHM_MEMORIA, O_CREAT | O_RDWR, 0600); // crea o abre la memoria compartida con permisos de lectura y escritura
 	if (fd == -1)
 		err(EXIT_FAILURE, "shm_open");
 
-	if (ftruncate(fd, sizeof(struct shmbuf)) == -1)
+	if (ftruncate(fd, sizeof(struct shmbuf)) == -1)  // pone el tamaño de la memoria compartida al de la estructura shmbuf
 		err(EXIT_FAILURE, "ftruncate");
 
 
-	/* Mapear el objeto al espacio de direcciones de quien lo llama */
-
-	shmp = mmap(NULL, sizeof(*shmp), PROT_READ | PROT_WRITE,
-	MAP_SHARED, fd, 0);
+	//mapeamos la memoria compartida para poder acceder a ella desde el programa
+	shmp = mmap(NULL, sizeof(*shmp), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	if (shmp == MAP_FAILED)
 		err(EXIT_FAILURE, "mmap");
 
@@ -179,11 +177,13 @@ int main(int argc, char* argv[]) {
 
 
 
-	pid_facturacion = fork();
+	pid_facturacion = fork(); //creamos el primer hijo (facturacion)
 	
-	if (pid_facturacion != 0) {
-		pid_clasificacion = fork();
-		if (pid_clasificacion != 0) {
+	if (pid_facturacion != 0) { //si es distinto de 0, es el padre (el hijo devuelve 0)
+		
+		pid_clasificacion = fork(); //como somos el padre, creamos otro hijo (clasificacion)
+		
+		if (pid_clasificacion != 0) { //comprobamos otra vez si seguimos siendo el padre
 			/* Proceso padre */
 			shmp->pid_facturacion = pid_facturacion;
 
@@ -192,7 +192,7 @@ int main(int argc, char* argv[]) {
 			signal(SIGINT, SIG_IGN);
 			/* ========================== */
 
-			
+			//espera a que terminen los hijos (facturacion y clasificacion)
 			printf("[Proceso Padre] Esperando a que terminen mis hijos...\n");
 			wait(NULL);
 			wait(NULL);
