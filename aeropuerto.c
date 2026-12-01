@@ -247,7 +247,7 @@ int main(int argc, char* argv[]) {
 				perror("[Proceso Clasificación] Error en mq_receive");
 				exit(1);  //si falla la cola no podemos seguir
 			}
-			printf("[Proceso Clasificación] Recibida: %s\n", mensaje);
+			printf("\n[Proceso Clasificación] Recibida: %s\n", mensaje);
 
 			/* Lanzo los 3 hilos a la vez; los semáforos los ponen en fila. */
 			pthread_create(&hilo_escaneo,       NULL, escaneo,       mensaje);
