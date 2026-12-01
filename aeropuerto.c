@@ -117,25 +117,25 @@ void avisar_pasajero(int senal) {
 }
 
 /* ===== LUCÍA BARAÑANO ===== */
-//Ctrl+C en Facturacion: cierro lo que usa este proceso y salgo
+//Ctrl+C en Facturacion --> cerramos lo que usa este proceso y salgo
 void fin_facturacion(int senal) {
 	printf("[Proceso Facturación] Recibido Ctrl+C, cierro la cola y la memoria...\n");
-	mq_close(cola);
-	munmap(shmp, sizeof(struct shmbuf));
-	close(fd);
+	mq_close(cola); //cerramos acceso a la cola
+	munmap(shmp, sizeof(struct shmbuf)); //desconectamos memoria compartida
+	close(fd); //cierre descriptor memoria compartida
 	exit(0);
 }
 
-//Ctrl+C en Clasificacion: destruyo los semaforos, cierro la cola y la memoria y salgo
+//Ctrl+C en Clasificacion --> destruyo los semaforos, cierro la cola y la memoria y salgo
 void fin_clasificacion(int senal) {
 	printf("[Proceso Clasificación] Recibido Ctrl+C, destruyo semáforos y cierro la cola y la memoria...\n");
-	sem_destroy(&sem_escaneo);
+	sem_destroy(&sem_escaneo); //destruimos los 3 semaforos
 	sem_destroy(&sem_clasificacion);
 	sem_destroy(&sem_carga);
 	mq_close(cola);
 	munmap(shmp, sizeof(struct shmbuf));
 	close(fd);
-	exit(0);
+	exit(0); //termina proceso entero (incluidos hilos)
 }
 /* ========================== */
 
@@ -171,8 +171,9 @@ int main(int argc, char* argv[]) {
 		err(EXIT_FAILURE, "mmap");
 
 	/* ===== LUCÍA BARAÑANO ===== */
-	//valores iniciales de la memoria compartida: todavia no hay ninguna maleta embarcada
-	shmp->maleta_embarcada = -1;
+	//valores iniciales de la memoria compartida
+	//antes del fork para que los datos esten lsitos cuando nazcan los hijos
+	shmp->maleta_embarcada = -1; //0 es la primera maleta, ponemos -1 xq todavia no hay ninguna maleta embarcada
 	strcpy(shmp->vuelo, "");
 	/* ========================== */
 
@@ -197,13 +198,13 @@ int main(int argc, char* argv[]) {
 			wait(NULL);
 
 			/* ===== LUCÍA BARAÑANO ===== */
-			//los hijos ya han terminado asiq borro la cola y la memoria compartida (solo lo hace el padre)
+			//los hijos ya han terminado asiq borramos cola y memoria compartida (solo lo hace el padre, al terminar los dos waits)
 			printf("[Proceso Padre] Borrando la cola de mensajes y la memoria compartida...\n");
-			mq_close(cola);
-			mq_unlink(COLA);
-			munmap(shmp, sizeof(struct shmbuf));
+			mq_close(cola); //cerramos acceso a cola
+			mq_unlink(COLA); //eliminamos cola 
+			munmap(shmp, sizeof(struct shmbuf)); //desconectamos memoria compartida del padre
 			close(fd);
-			shm_unlink(SHM_MEMORIA);
+			shm_unlink(SHM_MEMORIA); //borramos el objeto como tal de memoria compartida
 			/* ========================== */
 
 			printf("[Proceso Padre] Ejecución finalizada.\n");
@@ -234,6 +235,7 @@ int main(int argc, char* argv[]) {
 
 			/* ===== LUCÍA BARAÑANO ===== */
 			//con Ctrl+C se destruyen los semaforos y se cierra todo
+			//lo hacemos despues de los sem_init para q el manejador no destruya semaforos que todavia no existen
 			signal(SIGINT, fin_clasificacion);
 			/* ========================== */
 
@@ -272,7 +274,7 @@ int main(int argc, char* argv[]) {
 		signal(SENAL_MALETA, avisar_pasajero); //cuando "Carga" avise de que la maleta esta embarcada, avisamos al pasajero
 
 		/* ===== LUCÍA BARAÑANO ===== */
-		signal(SIGINT, fin_facturacion); //con Ctrl+C se cierra la cola y la memoria
+		signal(SIGINT, fin_facturacion); //con Ctrl+C se cierra la cola y la memoria de facturacion
 		/* ========================== */
 
 		char *vuelos[] = {"VUELO1", "VUELO2", "VUELO3"}; //simulamos distintos vuelos
