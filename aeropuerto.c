@@ -42,20 +42,19 @@ struct mq_attr attr; //atributos de la cola --> tamaño y max de mensajes
 struct shmbuf *shmp;  //memoria compartida --> se apunta qué maleta se ha embarcado
 int fd; //descriptor de la memoria compartida
 
-/* ===== ANE ===== */
+
 /* 3 semáforos = 3 "tickets de turno", uno por hilo. --> se ejecutan a la vez pero van en fila.
 *   sem_wait -> espero a tener mi ticket
 *   sem_post -> le paso el ticket al siguiente */
 sem_t sem_escaneo;        /* turno de escaneo       (empieza en 1) */
 sem_t sem_clasificacion;  /* turno de clasificacion (empieza en 0 -> sem dormido) */
 sem_t sem_carga;          /* turno de carga         (empieza en 0) */
-/* =============== */
+
 
 int tiempo_aleatorio(int min, int max) {
 	return rand() % (max - min + 1) + min;
 }
 
-/* ===== ANE ===== */
 /* 3 HILOS -> Después de la facturación (los semáforos les obliga a ir en orden)*/
 void* escaneo(void* arg) { /* arg -> texto de la maleta, EJEMPLO: "Maleta 2 -- VUELO1" */
 	printf("[HILO DE ESCANEO] Comienzo mi ejecución...\n");
@@ -116,7 +115,6 @@ void avisar_pasajero(int senal) {
 	printf("[Proceso Facturación] Aviso al pasajero: maleta %d cargada en el vuelo %s\n", shmp->maleta_embarcada, shmp->vuelo);
 }
 
-/* ===== LUCÍA BARAÑANO ===== */
 //Ctrl+C en Facturacion --> cerramos lo que usa este proceso y salgo
 void fin_facturacion(int senal) {
 	printf("[Proceso Facturación] Recibido Ctrl+C, cierro la cola y la memoria...\n");
@@ -137,7 +135,6 @@ void fin_clasificacion(int senal) {
 	close(fd);
 	exit(0); //termina proceso entero (incluidos hilos)
 }
-/* ========================== */
 
 int main(int argc, char* argv[]) {
 
@@ -168,13 +165,11 @@ int main(int argc, char* argv[]) {
 	if (shmp == MAP_FAILED)
 		err(EXIT_FAILURE, "mmap");
 
-	/* ===== LUCÍA BARAÑANO ===== */
+
 	//valores iniciales de la memoria compartida
 	//antes del fork para que los datos esten lsitos cuando nazcan los hijos
 	shmp->maleta_embarcada = -1; //0 es la primera maleta, ponemos -1 xq todavia no hay ninguna maleta embarcada
 	strcpy(shmp->vuelo, "");
-	/* ========================== */
-
 
 
 	pid_facturacion = fork(); //creamos el primer hijo (facturacion)
@@ -187,17 +182,14 @@ int main(int argc, char* argv[]) {
 			/* Proceso padre */
 			shmp->pid_facturacion = pid_facturacion;
 
-			/* ===== LUCÍA BARAÑANO ===== */
 			//el padre ignora Ctrl+C para poder esperar a los hijos y limpiar al final
 			signal(SIGINT, SIG_IGN);
-			/* ========================== */
 
 			//espera a que terminen los hijos (facturacion y clasificacion)
 			printf("[Proceso Padre] Esperando a que terminen mis hijos...\n");
 			wait(NULL);
 			wait(NULL);
 
-			/* ===== LUCÍA BARAÑANO ===== */
 			//los hijos ya han terminado asiq borramos cola y memoria compartida (solo lo hace el padre, al terminar los dos waits)
 			printf("[Proceso Padre] Borrando la cola de mensajes y la memoria compartida...\n");
 			mq_close(cola); //cerramos acceso a cola
@@ -205,14 +197,13 @@ int main(int argc, char* argv[]) {
 			munmap(shmp, sizeof(struct shmbuf)); //desconectamos memoria compartida del padre
 			close(fd);
 			shm_unlink(SHM_MEMORIA); //borramos el objeto como tal de memoria compartida
-			/* ========================== */
 
 			printf("[Proceso Padre] Ejecución finalizada.\n");
+
 		} else {
 			/* Proceso Clasificación */
 			printf("[Proceso Clasificación] Comienzo mi ejecución...\n");
 		
-			/* ==== ANE ====*/
 			// Preparo los semáforos UNA vez, antes del bucle.
 			// sem_init(&sem, 0, valor): el 0 = solo lo usan los hilos de este proceso (1 -> compartir entre procesos)
 			int res = sem_init(&sem_escaneo, 0, 1);  /* escaneo puede empezar ya */
@@ -233,11 +224,9 @@ int main(int argc, char* argv[]) {
 				exit(1);
 			}
 
-			/* ===== LUCÍA BARAÑANO ===== */
 			//con Ctrl+C se destruyen los semaforos y se cierra todo
 			//lo hacemos despues de los sem_init para q el manejador no destruya semaforos que todavia no existen
 			signal(SIGINT, fin_clasificacion);
-			/* ========================== */
 
 			// Preparo los hilos:
 			char mensaje[TAM_MENSAJE];  /* aquí cae cada maleta */
@@ -272,10 +261,8 @@ int main(int argc, char* argv[]) {
 		char mensaje[TAM_MENSAJE]; //escribir el texto que va por la cola
 
 		signal(SENAL_MALETA, avisar_pasajero); //cuando "Carga" avise de que la maleta esta embarcada, avisamos al pasajero
-
-		/* ===== LUCÍA BARAÑANO ===== */
 		signal(SIGINT, fin_facturacion); //con Ctrl+C se cierra la cola y la memoria de facturacion
-		/* ========================== */
+
 
 		char *vuelos[] = {"VUELO1", "VUELO2", "VUELO3"}; //simulamos distintos vuelos
 
