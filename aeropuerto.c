@@ -141,7 +141,7 @@ void fin_clasificacion(int senal) {
 
 int main(int argc, char* argv[]) {
 
-	//Atributos de la ola: 10 mensajes de 138 bytes como max
+	//Atributos de la ola: 10 mensajes de 128 bytes como max
 	attr.mq_flags = 0;
 	attr.mq_maxmsg = MAX_MALETAS;
 	attr.mq_msgsize = TAM_MENSAJE;
@@ -245,7 +245,7 @@ int main(int argc, char* argv[]) {
 			/* Espero una maleta. Si la cola está vacía, me quedo aquí dormida. */
 			if (mq_receive(cola, mensaje, TAM_MENSAJE, NULL) == -1) {
 				perror("[Proceso Clasificación] Error en mq_receive");
-				continue;  /* lo vuelvo a intentar */
+				exit(1);  //si falla la cola no podemos seguir
 			}
 			printf("[Proceso Clasificación] Recibida: %s\n", mensaje);
 
@@ -298,6 +298,8 @@ int main(int argc, char* argv[]) {
 			}
 
 			printf("[Proceso Facturación] Maleta nº %d ya está en la cola.\n", num_maleta); // si sale tarde
+			
+			num_maleta++; //preparo la siguiente maleta
 			}
 	}
 
